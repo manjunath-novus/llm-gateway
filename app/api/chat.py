@@ -1,5 +1,4 @@
 import logging
-import time
 from typing import Annotated
 from uuid import uuid4
 
@@ -11,11 +10,13 @@ from app.api.deps import GuardContext, enforce_tenant_guards, get_redis_dep
 from app.api.models import resolve_default_provider
 from app.core.config import Settings
 from app.db.session import get_db_session
-from app.providers.base import ProviderError
 from app.providers.registry import ProviderRegistry
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.budget_service import BudgetService
+from app.services.circuit_breaker import ProviderCircuitBreaker
+from app.services.gateway_router import AllProvidersFailedError, GatewayRouter
 from app.services.rate_limiter import SlidingWindowRateLimiter
+from app.services.routing_policy import build_routing_plan
 from app.services.usage_service import calculate_cost_microdollars, record_usage_log
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,6 @@ async def create_chat_completion(
         Header(alias="X-Provider-Override"),
     ] = None,
 ) -> ChatResponse:
-    started = time.perf_counter()
     request_id = f"req_{uuid4().hex}"
     tenant = guard.auth.tenant
     api_key = guard.auth.api_key
@@ -50,10 +50,9 @@ async def create_chat_completion(
     settings: Settings = request.app.state.settings
     registry: ProviderRegistry = request.app.state.provider_registry
 
-    response_headers = {
+    base_headers = {
         "X-Request-ID": request_id,
         "X-Tenant-ID": str(tenant.id),
-        "X-Gateway-Fallback": "false",
         "X-RateLimit-Limit-RPM": str(guard.rate_limit.rpm_limit),
         "X-RateLimit-Remaining-RPM": str(
             max(0, guard.rate_limit.rpm_limit - guard.rate_limit.rpm_used)
@@ -64,18 +63,17 @@ async def create_chat_completion(
         ),
     }
 
+    # Validate model resolution upfront (preserves 400 contract)
     try:
-        provider_name = resolve_default_provider(
-            model=payload.model,
-            settings=settings,
-        )
+        resolve_default_provider(model=payload.model, settings=settings)
     except ValueError as exc:
         raise HTTPException(
             status_code=400,
             detail=str(exc),
-            headers=response_headers,
+            headers=base_headers,
         ) from exc
 
+    effective_override: str | None = None
     if provider_override is not None:
         if not settings.allow_provider_override or settings.environment.lower() not in {
             "development",
@@ -86,69 +84,84 @@ async def create_chat_completion(
             raise HTTPException(
                 status_code=403,
                 detail="Provider override is disabled",
-                headers=response_headers,
+                headers=base_headers,
             )
-        provider_name = provider_override.strip().lower()
+        effective_override = provider_override.strip().lower()
+        if not registry.contains(effective_override):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unsupported provider '{effective_override}'. "
+                    f"Available providers: {', '.join(registry.list_providers())}"
+                ),
+                headers=base_headers,
+            )
 
-    if not registry.contains(provider_name):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Unsupported provider '{provider_name}'. "
-                f"Available providers: {', '.join(registry.list_providers())}"
-            ),
-            headers=response_headers,
-        )
+    plan = build_routing_plan(
+        model=payload.model,
+        settings=settings,
+        available_providers=registry.list_providers(),
+        provider_override=effective_override,
+    )
 
-    provider = registry.get(provider_name)
-    response_headers["X-Gateway-Provider"] = provider_name
+    circuit_breaker = ProviderCircuitBreaker(redis=redis)
+    gateway_router = GatewayRouter(
+        registry=registry,
+        circuit_breaker=circuit_breaker,
+    )
 
     try:
-        result = await provider.complete(
-            request=payload,
+        route_result = await gateway_router.complete_with_resilience(
+            plan=plan,
+            payload=payload,
             request_id=request_id,
         )
-    except ProviderError as exc:
-        latency_ms = int((time.perf_counter() - started) * 1000)
-        status_code = exc.status_code
-        if status_code in {401, 403, 404} or not (400 <= status_code <= 599):
-            status_code = 502
+    except AllProvidersFailedError as exc:
+        error_headers = {
+            **base_headers,
+            "X-Gateway-Provider": exc.last_provider,
+            "X-Gateway-Fallback": "true" if exc.fallback_used else "false",
+            "X-Gateway-Attempts": str(exc.attempts),
+            "X-Gateway-Fallback-Chain": " -> ".join(exc.fallback_chain),
+        }
+        if exc.skipped_circuits:
+            error_headers["X-Gateway-Skipped-Circuits"] = ",".join(exc.skipped_circuits)
 
         await record_usage_log(
             session,
             request_id=request_id,
             tenant_id=tenant.id,
             api_key_id=api_key.id,
-            provider=provider_name,
+            provider=exc.last_provider,
             model=payload.model,
-            status_code=status_code,
-            latency_ms=latency_ms,
+            status_code=exc.status_code,
+            latency_ms=exc.latency_ms,
         )
         raise HTTPException(
-            status_code=status_code,
+            status_code=exc.status_code,
             detail=str(exc),
-            headers=response_headers,
+            headers=error_headers,
         ) from exc
 
-    latency_ms = int((time.perf_counter() - started) * 1000)
+    result = route_result.response
     prompt_tokens = result.usage.prompt_tokens
     completion_tokens = result.usage.completion_tokens
     total_tokens = result.usage.total_tokens
 
     cost_microdollars = calculate_cost_microdollars(
-        provider=provider_name,
+        provider=route_result.provider,
         model=payload.model,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
     )
 
-    # Reconcile actual tokens in Redis TPM window & update monthly spend
     limiter = SlidingWindowRateLimiter(redis=redis, window_seconds=60)
     await limiter.reconcile_tokens(
         tenant_id=str(tenant.id),
         member_id=guard.rate_limit.member_id,
         actual_tokens=total_tokens,
     )
+
     budget_svc = BudgetService(redis=redis)
     await budget_svc.record_spend(
         tenant_id=tenant.id,
@@ -160,17 +173,28 @@ async def create_chat_completion(
         request_id=request_id,
         tenant_id=tenant.id,
         api_key_id=api_key.id,
-        provider=provider_name,
+        provider=route_result.provider,
         model=payload.model,
         status_code=200,
-        latency_ms=latency_ms,
+        latency_ms=route_result.latency_ms,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
         cost_microdollars=cost_microdollars,
     )
 
-    for name, value in response_headers.items():
-        response.headers[name] = value
+    response.headers.update(
+        {
+            **base_headers,
+            "X-Gateway-Provider": route_result.provider,
+            "X-Gateway-Fallback": "true" if route_result.fallback_used else "false",
+            "X-Gateway-Attempts": str(route_result.attempts),
+            "X-Gateway-Fallback-Chain": " -> ".join(route_result.fallback_chain),
+        }
+    )
+    if route_result.skipped_circuits:
+        response.headers["X-Gateway-Skipped-Circuits"] = ",".join(
+            route_result.skipped_circuits
+        )
 
     return result
