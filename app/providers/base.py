@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+
 from app.schemas.chat import ChatRequest, ChatResponse
 
 
@@ -14,5 +15,4 @@ class BaseProvider(ABC):
     name: str
 
     @abstractmethod
-    async def complete(self, request: ChatRequest, request_id: str) -> ChatResponse:
-        ...
+    async def complete(self, request: ChatRequest, request_id: str) -> ChatResponse: ...

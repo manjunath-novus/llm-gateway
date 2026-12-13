@@ -1,7 +1,14 @@
 import asyncio
 import random
+
 from app.providers.base import BaseProvider, ProviderError
-from app.schemas.chat import ChatChoice, ChatRequest, ChatResponse, ChoiceMessage, UsageInfo
+from app.schemas.chat import (
+    ChatChoice,
+    ChatRequest,
+    ChatResponse,
+    ChoiceMessage,
+    UsageInfo,
+)
 
 
 class MockProvider(BaseProvider):
