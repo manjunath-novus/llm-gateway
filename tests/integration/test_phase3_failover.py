@@ -14,14 +14,14 @@ from app.db.base import Base
 from app.db.session import get_db_session
 from app.main import app
 from app.models import ApiKey, Tenant, UsageLog
-from app.providers.base import BaseLLMProvider, ProviderError
+from app.providers.base import ProviderError
 from app.providers.mock import MockProvider
 from app.providers.registry import ProviderRegistry
-from app.schemas.chat import ChatMessage, ChatRequest, ChatResponse, UsageInfo
+from app.schemas.chat import ChatMessage, ChatRequest, ChatResponse, ChoiceMessage, UsageInfo
 from app.services.circuit_breaker import CircuitState, ProviderCircuitBreaker
 
 
-class _FailingProvider(BaseLLMProvider):
+class _FailingProvider:
     def __init__(self, name: str, status_code: int, message: str) -> None:
         self.name = name
         self.status_code = status_code
@@ -30,14 +30,9 @@ class _FailingProvider(BaseLLMProvider):
 
     async def complete(self, request: ChatRequest, request_id: str) -> ChatResponse:
         self.calls += 1
-        raise ProviderError(
-            self.message,
-            provider=self.name,
-            status_code=self.status_code,
-        )
+        raise ProviderError(self.name, self.status_code, self.message)
 
-
-class _FlakyProvider(BaseLLMProvider):
+class _FlakyProvider:
     def __init__(self, name: str, failures_before_ok: int, status_code: int = 429) -> None:
         self.name = name
         self.failures_before_ok = failures_before_ok
@@ -48,28 +43,41 @@ class _FlakyProvider(BaseLLMProvider):
         self.calls += 1
         if self.calls <= self.failures_before_ok:
             raise ProviderError(
+              self.name,
+               self.status_code,
                 f"{self.name} transient {self.status_code}",
-                provider=self.name,
-                status_code=self.status_code,
-            )
+                )
         return ChatResponse(
-            id=request_id,
-            model=request.model,
-            choices=[
-                {
-                    "index": 0,
-                    "message": ChatMessage(role="assistant", content="recovered"),
-                    "finish_reason": "stop",
-                }
-            ],
-            usage=UsageInfo(prompt_tokens=5, completion_tokens=3, total_tokens=8),
-        )
+         id=request_id,
+         model=request.model,
+         choices=[
+             {
+                 "index": 0,
+                 "message": ChoiceMessage(role="assistant", content="recovered"),
+                 "finish_reason": "stop",
+             }
+         ],
+         usage=UsageInfo(prompt_tokens=5, completion_tokens=3, total_tokens=8),
+     )
 
 
 @pytest.fixture
-async def failover_env() -> AsyncIterator[
-    tuple[AsyncClient, async_sessionmaker[AsyncSession], str, fakeredis.aioredis.FakeRedis, ProviderRegistry]
+async def failover_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[
+    tuple[
+        AsyncClient,
+        async_sessionmaker[AsyncSession],
+        str,
+        fakeredis.aioredis.FakeRedis,
+        ProviderRegistry,
+    ]
 ]:
+    monkeypatch.setattr(
+        "app.api.chat.resolve_default_provider",
+        lambda model, settings: "gemini",
+    )
+
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -79,6 +87,8 @@ async def failover_env() -> AsyncIterator[
     )
     fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     settings = get_settings()
+
+    # ... keep the rest of your existing fixture body unchanged ...
 
     generated = generate_api_key(settings.api_key_pepper.get_secret_value())
     async with session_factory() as session:
@@ -140,7 +150,6 @@ async def test_phase3_retry_429_and_fallback_across_candidates(failover_env) -> 
         "messages": [{"role": "user", "content": "Failover test"}],
     }
 
-    # gemini returns 503 (retried + fails over) -> openai returns 429 once, then 200 on retry
     res = await client.post("/v1/chat/completions", json=payload, headers=headers)
     assert res.status_code == 200
     assert res.headers["X-Gateway-Provider"] == "openai"
