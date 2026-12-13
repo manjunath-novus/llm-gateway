@@ -56,6 +56,15 @@ class Settings(BaseSettings):
     # Local development
     allow_provider_override: bool = True
 
+    # Phase 2: PostgreSQL & Redis
+    database_url: str = "postgresql+asyncpg://gateway:gateway_dev_password@localhost:5432/llm_gateway"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Phase 2: API Key Security & Traffic Control
+    api_key_pepper: SecretStr = SecretStr("dev-insecure-pepper-change-me")
+    default_max_completion_tokens: int = Field(default=1024, ge=1)
+    reservation_ttl_seconds: int = Field(default=300, ge=30)
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
