@@ -1,5 +1,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
+
+from app.core.lifespan import lifespan
 from app.main import app
 
 
@@ -9,18 +11,19 @@ async def test_health_live() -> None:
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.get("/health/live")
     assert res.status_code == 200
-    assert res.json() == {"status": "alive"}
+    assert res.json() == {"status": "ok", "service": "LLM Gateway"}
 
 
 @pytest.mark.asyncio
 async def test_chat_completions_mock() -> None:
-    transport = ASGITransport(app=app)
-    payload = {
-        "model": "gateway-fast",
-        "messages": [{"role": "user", "content": "Explain database indexing"}],
-    }
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        res = await client.post("/v1/chat/completions", json=payload)
+    async with lifespan(app):
+        transport = ASGITransport(app=app)
+        payload = {
+            "model": "gateway-fast",
+            "messages": [{"role": "user", "content": "Explain database indexing"}],
+        }
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post("/v1/chat/completions", json=payload)
 
     assert res.status_code == 200
     body = res.json()
