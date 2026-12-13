@@ -1,7 +1,36 @@
-.venv/
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# Environment variables and secrets
 .env
+.env.*
+!.env.example
+
+# Testing
 .pytest_cache/
-.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Code quality tools
 .ruff_cache/
+.mypy_cache/
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
