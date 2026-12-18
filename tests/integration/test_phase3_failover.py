@@ -17,7 +17,12 @@ from app.models import ApiKey, Tenant, UsageLog
 from app.providers.base import ProviderError
 from app.providers.mock import MockProvider
 from app.providers.registry import ProviderRegistry
-from app.schemas.chat import ChatMessage, ChatRequest, ChatResponse, ChoiceMessage, UsageInfo
+from app.schemas.chat import (
+    ChatRequest,
+    ChatResponse,
+    ChoiceMessage,
+    UsageInfo,
+)
 from app.services.circuit_breaker import CircuitState, ProviderCircuitBreaker
 
 

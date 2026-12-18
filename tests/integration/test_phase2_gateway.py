@@ -2,7 +2,6 @@ from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import fakeredis.aioredis
-import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select

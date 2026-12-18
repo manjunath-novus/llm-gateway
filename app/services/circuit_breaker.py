@@ -1,5 +1,6 @@
-from enum import StrEnum
 import time
+from enum import StrEnum
+
 from redis.asyncio import Redis
 
 

@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import fakeredis.aioredis
@@ -59,6 +59,7 @@ async def test_health_live() -> None:
 async def test_chat_completions_mock() -> None:
     fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     mock_session = AsyncMock()
+    mock_session.add = Mock()
 
     async def _override_db() -> AsyncIterator[AsyncMock]:
         yield mock_session

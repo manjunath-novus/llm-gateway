@@ -1,13 +1,15 @@
-from datetime import datetime, timezone
 import uuid
+from datetime import UTC, datetime
+
 from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models import UsageLog
 
 
 def _current_month_bucket(now: datetime | None = None) -> str:
-    dt = now or datetime.now(timezone.utc)
+    dt = now or datetime.now(UTC)
     return dt.strftime("%Y-%m")
 
 
@@ -29,7 +31,7 @@ class BudgetService:
         if cached is not None:
             return int(cached)
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         stmt = select(func.coalesce(func.sum(UsageLog.cost_microdollars), 0)).where(
             UsageLog.tenant_id == tenant_id,

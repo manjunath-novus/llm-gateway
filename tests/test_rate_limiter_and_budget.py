@@ -1,6 +1,8 @@
 import uuid
+
 import fakeredis.aioredis
 import pytest
+
 from app.services.budget_service import BudgetService
 from app.services.rate_limiter import SlidingWindowRateLimiter
 
