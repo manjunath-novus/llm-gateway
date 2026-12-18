@@ -38,9 +38,10 @@ class BudgetService:
             UsageLog.created_at >= month_start,
         )
         total = int((await session.execute(stmt)).scalar_one())
-        # Cache for 35 days so the monthly bucket persists across the month
-        await self.redis.set(key, total, ex=35 * 86400)
-        return total
+        # Initialize only if another request has not populated the cache.
+        # Redis 7+ returns the existing value with NX and GET in one command.
+        previous = await self.redis.set(key, total, ex=35 * 86400, nx=True, get=True)
+        return total if previous is None else int(previous)
 
     async def check_budget(
         self,
