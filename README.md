@@ -1,13 +1,16 @@
-LLM Gateway
+# LLM Gateway
+
+[![Gateway CI](https://github.com/manjunath-novus/llm-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/manjunath-novus/llm-gateway/actions/workflows/ci.yml)
 
 An asynchronous FastAPI gateway that gives clients one chat endpoint across OpenAI, Gemini, Anthropic, Ollama and a local mock. It checks tenant limits before routing each request and reports which provider answered, how many attempts ran and whether a fallback was used.
 
-Run the local demo · Trace a request · Test failover
+[Run the local demo](#run-the-local-demo) · [Trace a request](#trace-a-request) · [Test failover](#test-failover)
 
-Trace a request
+## Trace a request
 
 What happens when a provider returns HTTP 429? The gateway can retry that provider, move to another registered candidate and temporarily skip providers that keep failing. The client keeps the same request format.
 
+```mermaid
 flowchart TD
     Client --> API["POST /v1/chat/completions"]
     API --> Guard["Authenticate and check tenant limits"]
@@ -18,60 +21,55 @@ flowchart TD
     Router --> Adapter["Provider adapter"]
     Adapter --> Result["Record usage and return routing headers"]
     Result --> PG
+```
 
-Decision
+| Decision | Implementation |
+|---|---|
+| Who is calling? | [API dependencies](app/api/deps.py) resolve a bearer key to a tenant and check monthly spending. |
+| Can this request proceed? | A [Redis Lua script](app/services/rate_limiter.py) checks and records requests and estimated tokens in a sliding window. |
+| Which provider should answer? | The [routing policy](app/services/routing_policy.py) filters the model’s ordered candidates to registered providers. |
+| What if a provider fails? | The [router](app/services/gateway_router.py) retries eligible errors once per provider by default. The [circuit breaker](app/services/circuit_breaker.py) shares provider state through Redis. |
 
-Implementation
-
-Who is calling?
-
-API dependencies resolve a bearer key to a tenant and check monthly spending.
-
-Can this request proceed?
-
-A Redis Lua script checks and records requests and estimated tokens in a sliding window.
-
-Which provider should answer?
-
-The routing policy filters the model’s ordered candidates to registered providers.
-
-What if a provider fails?
-
-The router retries eligible errors once per provider by default. The circuit breaker shares provider state through Redis.
-
-Run the local demo
+## Run the local demo
 
 Use Python 3.12, uv, Git and Docker with Compose v2. These commands use PowerShell. The API runs on the host. Docker runs PostgreSQL and Redis. The mock does not require a paid model account.
 
-1. Prepare a fresh checkout
+### 1. Prepare a fresh checkout
 
+```powershell
 git clone https://github.com/manjunath-novus/llm-gateway.git
 Set-Location llm-gateway
 uv sync --frozen
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
+```
 
-In your local .env, set these values once. Use the local development database credentials from Compose. Leave external provider keys blank.
+In your local `.env`, set these values once. Use the local development database credentials from [Compose](docker-compose.yml). Leave external provider keys blank.
 
+```dotenv
 DEFAULT_PROVIDER=mock
 ALLOW_PROVIDER_OVERRIDE=true
 DATABASE_URL=postgresql+asyncpg://gateway:gateway_dev_password@127.0.0.1:5433/llm_gateway
 REDIS_URL=redis://127.0.0.1:6380/0
+```
 
-Compose publishes 5433 and 6380 on the host. The application defaults to 5432 and 6379, so skipping these settings can make migrations or chat requests fail.
+Compose publishes **5433** and **6380** on the host. The application defaults to **5432** and **6379**, so skipping these settings can make migrations or chat requests fail.
 
-2. Start dependencies and create a local tenant key
+### 2. Start dependencies and create a local tenant key
 
+```powershell
 docker compose up -d --wait
 uv run --frozen alembic upgrade head
 uv run --frozen python -m scripts.seed_dev_key
 uv run --frozen uvicorn app.main:app --reload
+```
 
-The seed command creates a new key every time it runs. Keep the printed API key private. Leave this terminal running and open API docs.
+The seed command creates a new key every time it runs. Keep the printed API key private. Leave this terminal running and open [API docs](http://127.0.0.1:8000/docs).
 
-3. Send a mock chat request
+### 3. Send a mock chat request
 
-In a second PowerShell terminal, enter the API Key from the seed command when prompted. Use the full value, not the prefix.
+In a second PowerShell terminal, enter the **API Key** from the seed command when prompted. Use the full value, not the prefix.
 
+```powershell
 $base = "http://127.0.0.1:8000"
 Invoke-RestMethod "$base/health/ready"
 $key = Read-Host "Local gateway API key"
@@ -89,51 +87,57 @@ $result = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/v1/chat/co
 $result.Headers["X-Gateway-Provider"]
 $result.Headers["X-Gateway-Attempts"]
 $result.Headers["X-Gateway-Fallback"]
+```
 
 Expected on a clean run with the default mock settings:
 
+```text
 [mock:gateway-fast] Echo -> Hello gateway
 mock
 1
 false
+```
 
 The override selects a single provider. Remove it to exercise the routing policy. A healthy readiness response checks the HTTP client and provider registry. The authenticated request also exercises storage and tenant checks.
 
-Stop the API with Ctrl+C, then run docker compose down in the repository root. Named volumes retain local data.
+Stop the API with Ctrl+C, then run `docker compose down` in the repository root. Named volumes retain local data.
 
-Test failover
+## Test failover
 
 From the repository root:
 
+```powershell
 uv run --frozen python -m pytest -q tests/integration/test_phase3_failover.py
 uv run --frozen python -m pytest -q
+```
 
-The failover tests simulate a rate-limited provider and an open circuit using test doubles. They let you inspect routing behavior without causing a real provider outage.
+The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-limited provider and an open circuit using test doubles. They let you inspect routing behavior without causing a real provider outage.
 
-Logical model
-
-Candidate order before availability filtering
-
-gateway-fast
-
-Gemini → OpenAI → Mock
-
-gateway-smart
-
-Anthropic → OpenAI → Gemini → Mock
-
-gateway-local
-
-Ollama → Mock
+| Logical model | Candidate order before availability filtering |
+|---|---|
+| `gateway-fast` | Gemini → OpenAI → Mock |
+| `gateway-smart` | Anthropic → OpenAI → Gemini → Mock |
+| `gateway-local` | Ollama → Mock |
 
 With the mock default and no external keys, the routing policy prioritizes the mock. After three recorded failures, the default circuit opens. After 30 seconds, the next check allows a half-open recovery attempt.
 
-Scope and limitations
+## Performance benchmark
 
-The mock echoes input. Check X-Gateway-Provider before treating a successful response as model output.
+Run an isolated, credential-free benchmark of the chat route with a mock provider,
+a temporary SQLite database and simulated Redis. The harness exercises API-key
+authentication, tenant guards, routing, token reconciliation and usage logging.
 
-The chat endpoint accepts the three logical names listed by GET /v1/models. Use these aliases even when targeting a specific provider.
+```powershell
+uv run --locked python -m scripts.benchmark_gateway --requests 60 --concurrency 1 5 10 --repeats 3
+```
 
-The monthly spend check reads recorded usage. It does not guarantee a hard spending cap across simultaneous in-flight requests.
+See [benchmark methodology and results](docs/benchmarks/README.md). The results
+describe this controlled in-process test only, excluding external model latency,
+network overhead and production PostgreSQL/Redis deployments.
 
-Local tests with simulated providers do not measure live provider reliability or production throughput.
+## Scope and limitations
+
+- The mock echoes input. Check `X-Gateway-Provider` before treating a successful response as model output.
+- The chat endpoint accepts the three logical names listed by `GET /v1/models`. Use these aliases even when targeting a specific provider.
+- The monthly spend check reads recorded usage. It does not guarantee a hard spending cap across simultaneous in-flight requests.
+- Local tests with simulated providers do not measure live provider reliability or production throughput.
