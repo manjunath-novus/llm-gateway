@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -81,7 +81,7 @@ async def authenticate_api_key(
     if not api_key.is_active:
         raise HTTPException(status_code=401, detail="API key has been revoked")
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if api_key.expires_at is not None and api_key.expires_at <= now:
         raise HTTPException(status_code=401, detail="API key has expired")
 

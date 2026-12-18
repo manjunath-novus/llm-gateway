@@ -1,4 +1,5 @@
 from redis.asyncio import Redis, from_url
+
 from app.core.config import settings
 
 _redis_client: Redis | None = None
