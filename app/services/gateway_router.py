@@ -84,6 +84,7 @@ class GatewayRouter:
         skipped_circuits: list[str] = []
         tried_providers: list[str] = []
         total_attempts = 0
+        fallback_used = False
 
         last_error_msg = "All upstream providers failed"
         last_status_code = 503
@@ -113,6 +114,9 @@ class GatewayRouter:
                 continue
 
             provider = self.registry.get(candidate)
+            # An open primary circuit can make the first actual call a fallback.
+            if not plan.override_used and candidate != plan.primary_provider:
+                fallback_used = True
             tried_providers.append(candidate)
             last_provider = candidate
 
@@ -134,10 +138,6 @@ class GatewayRouter:
                         )
                     )
                     latency_ms = int((time.perf_counter() - started) * 1000)
-                    fallback_used = (
-                        not plan.override_used
-                        and len(tried_providers) > 1
-                    )
                     return GatewayRouteResult(
                         response=result,
                         provider=candidate,
@@ -192,7 +192,7 @@ class GatewayRouter:
                         status_code=mapped_status,
                         last_provider=candidate,
                         attempts=total_attempts,
-                        fallback_used=len(tried_providers) > 1,
+                        fallback_used=fallback_used,
                         fallback_chain=tried_providers,
                         skipped_circuits=skipped_circuits,
                         latency_ms=latency_ms,
@@ -205,7 +205,7 @@ class GatewayRouter:
             status_code=last_status_code,
             last_provider=last_provider,
             attempts=total_attempts,
-            fallback_used=len(tried_providers) > 1,
+            fallback_used=fallback_used,
             fallback_chain=tried_providers,
             skipped_circuits=skipped_circuits,
             latency_ms=latency_ms,
