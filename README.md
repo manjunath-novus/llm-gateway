@@ -111,7 +111,9 @@ uv run --frozen python -m pytest -q tests/integration/test_phase3_failover.py
 uv run --frozen python -m pytest -q
 ```
 
-The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-limited provider and an open circuit using test doubles. They let you inspect routing behavior without causing a real provider outage.
+The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-limited provider and an open circuit using test doubles. They exercise `gateway-fast` through the same model validation as a client request.
+
+`X-Gateway-Fallback` is `true` when the gateway calls a backup, even if the primary circuit was already open or the backup fails. Retrying the same provider does not count as a fallback. `X-Gateway-Fallback-Chain` lists providers actually called, while `X-Gateway-Skipped-Circuits` lists providers skipped because their circuits were open.
 
 | Logical model | Candidate order before availability filtering |
 |---|---|
