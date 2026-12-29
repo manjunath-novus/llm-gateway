@@ -98,7 +98,14 @@ mock
 false
 ```
 
-The override selects a single provider. Remove it to exercise the routing policy. A healthy readiness response checks the HTTP client and provider registry. The authenticated request also exercises storage and tenant checks.
+The override selects a single provider. Remove it to exercise the routing policy. The authenticated request exercises tenant checks and metering.
+
+### Health checks
+
+- `GET /health/live` checks the API process without contacting storage.
+- `GET /health/ready` checks startup state, the HTTP client and provider registry, then runs PostgreSQL `SELECT 1` and Redis `PING` with a shared two-second timeout. It returns HTTP 503 if a check fails. A later probe can succeed after recovery.
+
+Readiness checks connectivity only. Use the mock chat request above to verify migrations and tenant configuration. No health check calls a model provider.
 
 Stop the API with Ctrl+C, then run `docker compose down` in the repository root. Named volumes retain local data.
 
