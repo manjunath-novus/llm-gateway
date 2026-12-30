@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
 
+    # Total routing deadline (all candidates and retry backoff)
+    routing_timeout_seconds: float = Field(default=90.0, gt=0, allow_inf_nan=False)
+
     # HTTP timeout configuration
     request_timeout_seconds: float = Field(default=60.0, gt=0)
     connect_timeout_seconds: float = Field(default=5.0, gt=0)

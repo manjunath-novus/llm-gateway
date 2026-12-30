@@ -1,7 +1,8 @@
 import asyncio
 import logging
+import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.providers.base import ProviderError
 from app.providers.registry import ProviderRegistry
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 class AttemptRecord:
     provider: str
     attempt: int
-    outcome: str  # "success" | "retryable_error" | "non_retryable_error" | "circuit_open"
+    outcome: str  # success, retryable_error, non_retryable_error, circuit_open, deadline_exceeded
     status_code: int | None = None
     error: str | None = None
 
@@ -58,6 +59,16 @@ class AllProvidersFailedError(Exception):
         self.attempt_records = attempt_records or []
 
 
+@dataclass
+class _RoutingProgress:
+    # Shared with the deadline handler so cancellation does not lose routing metadata.
+    records: list[AttemptRecord] = field(default_factory=list)
+    skipped_circuits: list[str] = field(default_factory=list)
+    tried_providers: list[str] = field(default_factory=list)
+    attempts: int = 0
+    last_attempt_num: int = 0
+
+
 class GatewayRouter:
     def __init__(
         self,
@@ -66,11 +77,15 @@ class GatewayRouter:
         *,
         max_retries_per_provider: int = 1,
         base_backoff_seconds: float = 0.15,
+        routing_timeout_seconds: float = 90.0,
     ) -> None:
         self.registry = registry
         self.circuit_breaker = circuit_breaker
         self.max_retries_per_provider = max_retries_per_provider
         self.base_backoff_seconds = base_backoff_seconds
+        if not math.isfinite(routing_timeout_seconds) or routing_timeout_seconds <= 0:
+            raise ValueError("routing_timeout_seconds must be finite and positive")
+        self.routing_timeout_seconds = routing_timeout_seconds
 
     async def complete_with_resilience(
         self,
@@ -80,10 +95,64 @@ class GatewayRouter:
         request_id: str,
     ) -> GatewayRouteResult:
         started = time.perf_counter()
-        records: list[AttemptRecord] = []
-        skipped_circuits: list[str] = []
-        tried_providers: list[str] = []
-        total_attempts = 0
+        progress = _RoutingProgress()
+        deadline = asyncio.timeout(self.routing_timeout_seconds)
+        try:
+            async with deadline:
+                return await self._route(
+                    plan=plan,
+                    payload=payload,
+                    request_id=request_id,
+                    progress=progress,
+                    started=started,
+                )
+        except TimeoutError as exc:
+            # Do not conflate unrelated TimeoutErrors with this routing deadline.
+            if not deadline.expired():
+                raise
+            tried = progress.tried_providers
+            last_provider = tried[-1] if tried else plan.primary_provider
+            # Backoff/admission may expire without an unfinished upstream attempt.
+            if (
+                sum(record.attempt > 0 for record in progress.records)
+                < progress.attempts
+            ):
+                progress.records.append(
+                    AttemptRecord(
+                        provider=last_provider,
+                        attempt=progress.last_attempt_num,
+                        outcome="deadline_exceeded",
+                        status_code=504,
+                        error="Routing deadline exceeded",
+                    )
+                )
+            # An exhausted shared budget is not necessarily a provider fault.
+            # Preserve client cancellation and avoid another retry or fallback.
+            raise AllProvidersFailedError(
+                "Routing deadline exceeded",
+                status_code=504,
+                last_provider=last_provider,
+                attempts=progress.attempts,
+                fallback_used=not plan.override_used
+                and any(provider != plan.primary_provider for provider in tried),
+                fallback_chain=tried,
+                skipped_circuits=progress.skipped_circuits,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                attempt_records=progress.records,
+            ) from exc
+
+    async def _route(
+        self,
+        *,
+        plan: RoutingPlan,
+        payload: ChatRequest,
+        request_id: str,
+        progress: _RoutingProgress,
+        started: float,
+    ) -> GatewayRouteResult:
+        records = progress.records
+        skipped_circuits = progress.skipped_circuits
+        tried_providers = progress.tried_providers
         fallback_used = False
 
         last_error_msg = (
@@ -125,8 +194,9 @@ class GatewayRouter:
             last_provider = candidate
 
             for retry_idx in range(self.max_retries_per_provider + 1):
-                total_attempts += 1
+                progress.attempts += 1
                 attempt_num = retry_idx + 1
+                progress.last_attempt_num = attempt_num
                 try:
                     result = await provider.complete(
                         request=payload,
@@ -145,7 +215,7 @@ class GatewayRouter:
                     return GatewayRouteResult(
                         response=result,
                         provider=candidate,
-                        attempts=total_attempts,
+                        attempts=progress.attempts,
                         fallback_used=fallback_used,
                         fallback_chain=tried_providers,
                         skipped_circuits=skipped_circuits,
@@ -195,7 +265,7 @@ class GatewayRouter:
                         last_error_msg,
                         status_code=mapped_status,
                         last_provider=candidate,
-                        attempts=total_attempts,
+                        attempts=progress.attempts,
                         fallback_used=fallback_used,
                         fallback_chain=tried_providers,
                         skipped_circuits=skipped_circuits,
@@ -208,7 +278,7 @@ class GatewayRouter:
             last_error_msg,
             status_code=last_status_code,
             last_provider=last_provider,
-            attempts=total_attempts,
+            attempts=progress.attempts,
             fallback_used=fallback_used,
             fallback_chain=tried_providers,
             skipped_circuits=skipped_circuits,

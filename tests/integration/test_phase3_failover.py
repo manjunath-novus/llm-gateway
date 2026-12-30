@@ -331,3 +331,35 @@ async def test_production_rejects_explicit_mock_override(failover_env, monkeypat
         },
     )
     assert response.status_code == 403
+
+
+async def test_routing_deadline_returns_504_and_records_failed_usage(
+    failover_env, monkeypatch
+):
+    client, sessions, api_key, _, registry = failover_env
+    monkeypatch.setattr(registry.get("mock"), "latency_ms", 10_000)
+    monkeypatch.setattr(
+        app.state,
+        "settings",
+        app.state.settings.model_copy(update={"routing_timeout_seconds": 0.2}),
+    )
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "X-Provider-Override": "mock"},
+        json={
+            "model": "gateway-fast",
+            "messages": [{"role": "user", "content": "test timeout"}],
+        },
+    )
+    assert response.status_code == 504
+    assert response.json()["detail"] == "Routing deadline exceeded"
+    assert response.headers["X-Gateway-Provider"] == "mock"
+    assert response.headers["X-Gateway-Attempts"] == "1"
+    assert response.headers["X-Gateway-Fallback"] == "false"
+    assert response.headers["X-Gateway-Fallback-Chain"] == "mock"
+    async with sessions() as session:
+        logs = (await session.execute(select(UsageLog))).scalars().all()
+        assert len(logs) == 1
+        assert logs[0].status_code == 504
+        assert logs[0].provider == "mock"
+        assert logs[0].request_id == response.headers["X-Request-ID"]

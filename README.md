@@ -130,6 +130,21 @@ The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-
 
 With the mock default and no external keys, the routing policy prioritizes the mock. After three recorded failures, the default circuit opens. After 30 seconds, the next check allows a half-open recovery attempt.
 
+### Shared routing deadline
+
+`ROUTING_TIMEOUT_SECONDS` defaults to 90 seconds and bounds the entire
+routing operation, including Redis circuit checks, provider calls, retries,
+and exponential backoff. It is separate from the HTTP client's per-operation
+timeouts (such as `REQUEST_TIMEOUT_SECONDS`). When the shared budget expires,
+the gateway cancels the in-progress routing work, returns HTTP 504, preserves
+attempt/fallback headers, and records a failed usage log. No more attempts are
+started. A shared-budget timeout alone does not count as a provider failure.
+
+The deadline starts after authentication, tenant guards and model resolution;
+usage logging and other post-routing work are outside it. Cancellation is
+cooperative and does not guarantee that an upstream stops processing or billing
+a request it already received.
+
 ### Production routing safeguards
 
 The mock adapter and provider override are limited to the explicit local
