@@ -254,3 +254,80 @@ async def test_single_provider_retry_is_not_a_fallback(failover_env):
     assert response.status_code == 200
     assert response.headers["X-Gateway-Attempts"] == "2"
     assert response.headers["X-Gateway-Fallback"] == "false"
+
+
+@pytest.mark.parametrize("environment", ["production", "staging"])
+async def test_nonlocal_outage_returns_error_instead_of_mock(
+    failover_env, monkeypatch, environment
+):
+    client, sessions, api_key, _, registry = failover_env
+    monkeypatch.setattr(
+        app.state,
+        "settings",
+        app.state.settings.model_copy(update={"environment": environment}),
+    )
+    registry.get("openai").failures_before_ok = 10
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": "gateway-fast",
+            "messages": [{"role": "user", "content": "test"}],
+        },
+    )
+    assert response.status_code == 429
+    assert response.headers["X-Gateway-Provider"] == "openai"
+    assert response.headers["X-Gateway-Attempts"] == "4"
+    assert response.headers["X-Gateway-Fallback-Chain"] == "gemini -> openai"
+    async with sessions() as session:
+        logs = (await session.execute(select(UsageLog))).scalars().all()
+        assert len(logs) == 1
+        assert logs[0].status_code == 429
+
+
+async def test_production_with_only_mock_returns_503_without_attempts(
+    failover_env, monkeypatch
+):
+    client, _, api_key, _, _ = failover_env
+    registry = ProviderRegistry()
+    registry.register("mock", MockProvider(latency_ms=0, fail_rate=0.0))
+    monkeypatch.setattr(app.state, "provider_registry", registry)
+    monkeypatch.setattr(
+        app.state,
+        "settings",
+        app.state.settings.model_copy(
+            update={"environment": "production", "default_provider": "mock"}
+        ),
+    )
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "model": "gateway-fast",
+            "messages": [{"role": "user", "content": "test"}],
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "No eligible providers for this model"
+    assert response.headers["X-Gateway-Provider"] == "unknown"
+    assert response.headers["X-Gateway-Attempts"] == "0"
+
+
+async def test_production_rejects_explicit_mock_override(failover_env, monkeypatch):
+    client, _, api_key, _, _ = failover_env
+    monkeypatch.setattr(
+        app.state,
+        "settings",
+        app.state.settings.model_copy(
+            update={"environment": "production", "allow_provider_override": True}
+        ),
+    )
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {api_key}", "X-Provider-Override": "mock"},
+        json={
+            "model": "gateway-fast",
+            "messages": [{"role": "user", "content": "test"}],
+        },
+    )
+    assert response.status_code == 403

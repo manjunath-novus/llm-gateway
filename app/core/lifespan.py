@@ -18,6 +18,13 @@ from app.providers.registry import ProviderRegistry
 logger = logging.getLogger(__name__)
 
 
+def _register_local_mock(
+    registry: ProviderRegistry, enabled: bool, provider: MockProvider
+) -> None:
+    if enabled:
+        registry.register("mock", provider)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
@@ -40,8 +47,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         follow_redirects=False,
     ) as client:
         registry = ProviderRegistry()
-        registry.register(
-            "mock",
+        _register_local_mock(
+            registry,
+            settings.is_local_environment,
             MockProvider(
                 latency_ms=settings.mock_latency_ms,
                 fail_rate=settings.mock_fail_rate,

@@ -30,14 +30,21 @@ def build_routing_plan(
     provider_override: str | None = None,
 ) -> RoutingPlan:
     normalized_model = model.strip().lower()
-    available_set = {p.lower() for p in available_providers}
+    available_set = {p.strip().lower() for p in available_providers}
+    if not settings.is_local_environment:
+        available_set.discard("mock")
 
     # Explicit override bypasses fallback chain (single deterministic provider)
     if provider_override is not None:
         chosen = provider_override.strip().lower()
+        allowed = (
+            settings.is_local_environment
+            and settings.allow_provider_override
+            and chosen in available_set
+        )
         return RoutingPlan(
-            primary_provider=chosen,
-            candidates=[chosen],
+            primary_provider=chosen if allowed else "unknown",
+            candidates=[chosen] if allowed else [],
             override_used=True,
         )
 
@@ -48,11 +55,15 @@ def build_routing_plan(
         ]
         # In development when default_provider == "mock" and no external keys are set,
         # prioritize mock first unless external API keys are configured.
-        if settings.default_provider == "mock" and not _has_external_keys(settings):
+        if (
+            "mock" in chain
+            and settings.default_provider == "mock"
+            and not _has_external_keys(settings)
+        ):
             chain = ["mock"] + [p for p in chain if p != "mock"]
-        if not chain:
-            chain = [settings.default_provider]
-        return RoutingPlan(primary_provider=chain[0], candidates=chain)
+        return RoutingPlan(
+            primary_provider=chain[0] if chain else "unknown", candidates=chain
+        )
 
     # 2. Direct vendor model prefixes -> primary vendor + sensible fallbacks
     if normalized_model.startswith(("gpt-", "o1", "o3", "o4")):
@@ -67,17 +78,18 @@ def build_routing_plan(
         raw = (settings.default_provider, "mock")
 
     chain = [p for p in dict.fromkeys(raw) if p in available_set]
-    if not chain:
-        chain = [settings.default_provider]
-
-    return RoutingPlan(primary_provider=chain[0], candidates=chain)
+    return RoutingPlan(
+        primary_provider=chain[0] if chain else "unknown", candidates=chain
+    )
 
 
 def _has_external_keys(settings: Settings) -> bool:
     return any(
         [
-            settings.openai_api_key and settings.openai_api_key.get_secret_value().strip(),
-            settings.gemini_api_key and settings.gemini_api_key.get_secret_value().strip(),
+            settings.openai_api_key
+            and settings.openai_api_key.get_secret_value().strip(),
+            settings.gemini_api_key
+            and settings.gemini_api_key.get_secret_value().strip(),
             settings.anthropic_api_key
             and settings.anthropic_api_key.get_secret_value().strip(),
         ]

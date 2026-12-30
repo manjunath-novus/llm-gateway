@@ -130,6 +130,19 @@ The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-
 
 With the mock default and no external keys, the routing policy prioritizes the mock. After three recorded failures, the default circuit opens. After 30 seconds, the next check allows a half-open recovery attempt.
 
+### Production routing safeguards
+
+The mock adapter and provider override are limited to the explicit local
+environments `development`, `dev`, `local`, and `test`. All other environment
+names exclude mock from routing, including when `DEFAULT_PROVIDER=mock` is
+left unchanged. For deployments set `ENVIRONMENT=production` and
+`ALLOW_PROVIDER_OVERRIDE=false`, and configure a real provider compatible with
+each logical model you intend to serve.
+
+If no eligible provider remains, the gateway returns HTTP 503 with zero
+upstream attempts. A real provider outage follows the retry and fallback policy
+but can never become a successful mock echo outside local environments.
+
 ## Performance benchmark
 
 Run an isolated, credential-free benchmark of the chat route with a mock provider,

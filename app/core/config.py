@@ -65,6 +65,15 @@ class Settings(BaseSettings):
     default_max_completion_tokens: int = Field(default=1024, ge=1)
     reservation_ttl_seconds: int = Field(default=300, ge=30)
 
+    @property
+    def is_local_environment(self) -> bool:
+        return self.environment.strip().lower() in {
+            "development",
+            "dev",
+            "local",
+            "test",
+        }
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

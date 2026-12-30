@@ -75,12 +75,7 @@ async def create_chat_completion(
 
     effective_override: str | None = None
     if provider_override is not None:
-        if not settings.allow_provider_override or settings.environment.lower() not in {
-            "development",
-            "dev",
-            "local",
-            "test",
-        }:
+        if not settings.allow_provider_override or not settings.is_local_environment:
             raise HTTPException(
                 status_code=403,
                 detail="Provider override is disabled",
