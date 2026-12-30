@@ -103,6 +103,7 @@ async def create_chat_completion(
     gateway_router = GatewayRouter(
         registry=registry,
         circuit_breaker=circuit_breaker,
+        routing_timeout_seconds=settings.routing_timeout_seconds,
     )
 
     try:
