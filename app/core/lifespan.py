@@ -8,11 +8,8 @@ from fastapi import FastAPI
 from app.core.config import get_settings
 from app.core.redis import close_redis, get_redis
 from app.db.session import engine
-from app.providers.anthropic import AnthropicProvider
-from app.providers.gemini import GeminiProvider
+from app.providers.configured import register_configured_providers
 from app.providers.mock import MockProvider
-from app.providers.ollama import OllamaProvider
-from app.providers.openai import OpenAIProvider
 from app.providers.registry import ProviderRegistry
 
 logger = logging.getLogger(__name__)
@@ -55,10 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 fail_rate=settings.mock_fail_rate,
             ),
         )
-        registry.register("openai", OpenAIProvider(client=client, settings=settings))
-        registry.register("gemini", GeminiProvider(client=client, settings=settings))
-        registry.register("anthropic", AnthropicProvider(client=client, settings=settings))
-        registry.register("ollama", OllamaProvider(client=client, settings=settings))
+        register_configured_providers(registry, client, settings)
 
         app.state.settings = settings
         app.state.redis = redis

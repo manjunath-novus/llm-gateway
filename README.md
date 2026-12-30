@@ -157,6 +157,18 @@ See [benchmark methodology and results](docs/benchmarks/README.md). The results
 describe this controlled in-process test only, excluding external model latency,
 network overhead and production PostgreSQL/Redis deployments.
 
+## Provider configuration
+
+On startup, the gateway registers cloud adapters only when their API key, base
+URL, and model are non-blank. Missing credentials therefore do not consume
+routing attempts or trip a provider circuit. Set `OLLAMA_ENABLED=false` if
+Ollama is not installed or configured. Ollama is enabled by default for the
+local workflow. Restart the API after changing provider settings.
+
+Registration checks configuration presence, not credential validity or upstream
+reachability. The readiness response lists registered adapters. Provider errors
+and circuit breakers still handle failures at request time.
+
 ## Scope and limitations
 
 - The mock echoes input. Check `X-Gateway-Provider` before treating a successful response as model output.
