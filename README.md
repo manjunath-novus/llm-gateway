@@ -120,7 +120,7 @@ uv run --frozen python -m pytest -q
 
 The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-limited provider and an open circuit using test doubles. They exercise `gateway-fast` through the same model validation as a client request.
 
-`X-Gateway-Fallback` is `true` when the gateway calls a backup, even if the primary circuit was already open or the backup fails. Retrying the same provider does not count as a fallback. `X-Gateway-Fallback-Chain` lists providers actually called, while `X-Gateway-Skipped-Circuits` lists providers skipped because their circuits were open.
+`X-Gateway-Fallback` is `true` when the gateway calls a backup, even if the primary circuit was already open or the backup fails. Retrying the same provider does not count as a fallback. `X-Gateway-Fallback-Chain` lists providers actually called, while `X-Gateway-Skipped-Circuits` lists providers whose initial dispatch or retry was denied by circuit admission (open or recovery busy).
 
 | Logical model | Candidate order before availability filtering |
 |---|---|
@@ -128,7 +128,7 @@ The [failover tests](tests/integration/test_phase3_failover.py) simulate a rate-
 | `gateway-smart` | Anthropic → OpenAI → Gemini → Mock |
 | `gateway-local` | Ollama → Mock |
 
-With the mock default and no external keys, the routing policy prioritizes the mock. After three recorded failures, the default circuit opens. After 30 seconds, the next check allows a half-open recovery attempt.
+With the mock default and no external keys, the routing policy prioritizes the mock. After three recorded failures, the default circuit opens. After 30 seconds, a single worker can acquire an expiring half-open recovery lease. Other callers skip that provider until recovery succeeds, fails, or the lease expires.
 
 ### Production routing safeguards
 
@@ -168,6 +168,28 @@ local workflow. Restart the API after changing provider settings.
 Registration checks configuration presence, not credential validity or upstream
 reachability. The readiness response lists registered adapters. Provider errors
 and circuit breakers still handle failures at request time.
+
+## Distributed circuit recovery
+
+Admission and outcome updates run atomically in Redis Lua, using Redis server
+time for the 30-second cooldown. Every upstream dispatch, including retries,
+requires a fresh admission. A failed half-open probe immediately reopens the
+circuit; it is never retried directly. A successful probe closes it. Nonretryable
+errors release the recovery slot without claiming recovery.
+
+Generation checks fence stale in-flight results, and a unique half-open token
+prevents an expired probe from modifying a replacement probe's state. The
+lease expires after 120 seconds by default, allowing recovery after a crashed
+worker or cancelled coroutine. The lease guarantees one current owner, not
+that an upstream operation has stopped at expiry; its late result is ignored
+for circuit state. This implementation targets the existing single Redis
+instance, not Redis Cluster. Restart all gateway workers together on upgrade;
+the earlier circuit implementation does not participate in lease fencing.
+
+The circuit suite runs against fakeredis by default. You can set
+`GATEWAY_TEST_REDIS_URL` to a dedicated test Redis and run
+`uv run --locked python -m pytest -q tests/unit/test_circuit_breaker.py`
+to verify Lua and lease concurrency on an actual Redis server.
 
 ## Scope and limitations
 
