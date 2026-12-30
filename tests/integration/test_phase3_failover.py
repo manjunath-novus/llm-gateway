@@ -178,7 +178,7 @@ async def test_phase3_skips_open_circuit_provider(failover_env) -> None:
     cb = ProviderCircuitBreaker(
         redis=fake_redis, failure_threshold=1, recovery_timeout_seconds=60
     )
-    await cb.record_failure("gemini")
+    await cb.record_failure(await cb.acquire_lease("gemini"))
     assert await cb.get_state("gemini") == CircuitState.OPEN
 
     gemini_before = registry.get("gemini").calls  # type: ignore[attr-defined]
@@ -202,8 +202,8 @@ async def test_phase3_skips_open_circuit_provider(failover_env) -> None:
 async def test_failed_fallback_after_skipping_primary(failover_env, status):
     client, _, api_key, redis, registry = failover_env
     breaker = ProviderCircuitBreaker(redis, failure_threshold=1)
-    await breaker.record_failure("gemini")
-    await breaker.record_failure("mock")
+    await breaker.record_failure(await breaker.acquire_lease("gemini"))
+    await breaker.record_failure(await breaker.acquire_lease("mock"))
     registry.get("openai").failures_before_ok = 10
     registry.get("openai").status_code = status
 
@@ -225,7 +225,7 @@ async def test_no_fallback_when_all_circuits_are_open(failover_env):
     client, _, api_key, redis, _ = failover_env
     breaker = ProviderCircuitBreaker(redis, failure_threshold=1)
     for provider in ("gemini", "openai", "mock"):
-        await breaker.record_failure(provider)
+        await breaker.record_failure(await breaker.acquire_lease(provider))
 
     response = await client.post(
         "/v1/chat/completions",

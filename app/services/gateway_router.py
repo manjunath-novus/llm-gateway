@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from app.providers.base import ProviderError
 from app.providers.registry import ProviderRegistry
 from app.schemas.chat import ChatRequest, ChatResponse
-from app.services.circuit_breaker import ProviderCircuitBreaker
+from app.services.circuit_breaker import CircuitState, ProviderCircuitBreaker
 from app.services.routing_policy import RoutingPlan, is_retryable_status
 
 logger = logging.getLogger(__name__)
@@ -167,8 +167,8 @@ class GatewayRouter:
             if not self.registry.contains(candidate):
                 continue
 
-            allowed = await self.circuit_breaker.allow_request(candidate)
-            if not allowed:
+            lease = await self.circuit_breaker.acquire_lease(candidate)
+            if not lease.allowed:
                 skipped_circuits.append(candidate)
                 records.append(
                     AttemptRecord(
@@ -176,11 +176,11 @@ class GatewayRouter:
                         attempt=0,
                         outcome="circuit_open",
                         status_code=503,
-                        error="Circuit breaker is OPEN",
+                        error="Circuit open or recovery probe busy",
                     )
                 )
                 logger.warning(
-                    "Skipping provider due to open circuit: request_id=%s provider=%s",
+                    "Skipping provider due to circuit admission: request_id=%s provider=%s",
                     request_id,
                     candidate,
                 )
@@ -202,7 +202,7 @@ class GatewayRouter:
                         request=payload,
                         request_id=request_id,
                     )
-                    await self.circuit_breaker.record_success(candidate)
+                    await self.circuit_breaker.record_success(lease)
                     records.append(
                         AttemptRecord(
                             provider=candidate,
@@ -233,7 +233,7 @@ class GatewayRouter:
                     last_status_code = mapped_status
 
                     if is_retryable_status(status) or mapped_status in {502, 503, 504}:
-                        await self.circuit_breaker.record_failure(candidate)
+                        state = await self.circuit_breaker.record_failure(lease)
                         records.append(
                             AttemptRecord(
                                 provider=candidate,
@@ -243,14 +243,33 @@ class GatewayRouter:
                                 error=last_error_msg,
                             )
                         )
-                        if retry_idx < self.max_retries_per_provider:
+                        if (
+                            retry_idx < self.max_retries_per_provider
+                            and lease.probe_token is None
+                            and state == CircuitState.CLOSED
+                        ):
                             delay = self.base_backoff_seconds * (2**retry_idx)
                             await asyncio.sleep(delay)
-                            continue
+                            # A concurrent request may have opened the circuit
+                            # during backoff. Every dispatch needs fresh admission.
+                            lease = await self.circuit_breaker.acquire_lease(candidate)
+                            if lease.allowed:
+                                continue
+                            skipped_circuits.append(candidate)
+                            records.append(
+                                AttemptRecord(
+                                    provider=candidate,
+                                    attempt=0,
+                                    outcome="circuit_open",
+                                    status_code=503,
+                                    error="Retry blocked by circuit admission",
+                                )
+                            )
                         # Move to next fallback candidate
                         break
 
                     # Non-retryable client/provider error: do not trip circuit or fail over
+                    await self.circuit_breaker.release_probe(lease)
                     records.append(
                         AttemptRecord(
                             provider=candidate,
