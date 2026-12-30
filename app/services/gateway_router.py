@@ -86,7 +86,11 @@ class GatewayRouter:
         total_attempts = 0
         fallback_used = False
 
-        last_error_msg = "All upstream providers failed"
+        last_error_msg = (
+            "All upstream providers failed"
+            if plan.candidates
+            else "No eligible providers for this model"
+        )
         last_status_code = 503
         last_provider = plan.primary_provider
 
