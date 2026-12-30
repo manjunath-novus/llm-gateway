@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     anthropic_version: str = "2023-06-01"
 
     # Ollama
+    ollama_enabled: bool = True
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
 
