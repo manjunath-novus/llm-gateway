@@ -172,6 +172,50 @@ See [benchmark methodology and results](docs/benchmarks/README.md). The results
 describe this controlled in-process test only, excluding external model latency,
 network overhead and production PostgreSQL/Redis deployments.
 
+## Structured logs and distributed traces
+
+The gateway emits JSON `http_request` and `routing_completed` events with
+a server-generated request ID. The same ID is returned in `X-Request-ID`
+(including auth failures, validation errors and unexpected 500 responses),
+passed to providers and used in usage logs for routed chat requests.
+Client-supplied request IDs are not trusted. Route templates, statuses,
+durations, provider names, attempt and fallback counts are logged; not prompts,
+responses, API keys, tenant IDs, URL query strings or exception messages.
+These JSON events use a separate logger; Uvicorn and dependency logs keep
+their own formats. Use `--no-access-log` if you do not want Uvicorn's raw
+access logs in your deployment.
+
+Tracing is disabled by default. In your local `.env`, enable the SDK and
+console exporter, then restart the gateway:
+
+```dotenv
+TRACING_ENABLED=true
+TRACING_EXPORTER=console
+TRACING_SAMPLE_RATIO=1.0
+```
+
+Send an authenticated chat request. The console exporter prints the server
+span, a `gateway.routing` child and one `gateway.provider.attempt` child
+per actual upstream attempt. Skips do not create fictitious provider spans.
+JSON events include matching trace and span IDs when tracing is active.
+A valid incoming W3C `traceparent` is honored; baggage, raw request headers,
+content and query strings are not collected. Trace context is not forwarded
+to third-party model providers.
+
+For an existing OTLP HTTP collector use:
+
+```dotenv
+TRACING_ENABLED=true
+TRACING_EXPORTER=otlp
+TRACING_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces
+TRACING_SAMPLE_RATIO=0.1
+```
+
+The SDK uses parent-based sampling, a bounded batch queue and shutdown
+flushing. Configure the collector and secure its transport/access separately.
+No collector is required for normal gateway operation, and there is no
+collector or dashboard deployment in this change.
+
 ## Provider configuration
 
 On startup, the gateway registers cloud adapters only when their API key, base

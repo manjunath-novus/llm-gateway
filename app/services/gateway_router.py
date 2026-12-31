@@ -4,11 +4,14 @@ import math
 import time
 from dataclasses import dataclass, field
 
+from opentelemetry.trace import StatusCode
+
 from app.providers.base import ProviderError
 from app.providers.registry import ProviderRegistry
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.circuit_breaker import CircuitState, ProviderCircuitBreaker
 from app.services.routing_policy import RoutingPlan, is_retryable_status
+from app.telemetry.tracing import log_event, operation_span
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +91,55 @@ class GatewayRouter:
         self.routing_timeout_seconds = routing_timeout_seconds
 
     async def complete_with_resilience(
+        self,
+        *,
+        plan: RoutingPlan,
+        payload: ChatRequest,
+        request_id: str,
+    ) -> GatewayRouteResult:
+        with operation_span(
+            "gateway.routing", {"gateway.request_id": request_id}
+        ) as span:
+            try:
+                result = await self._complete_with_deadline(
+                    plan=plan, payload=payload, request_id=request_id
+                )
+            except AllProvidersFailedError as exc:
+                span.set_attribute("gateway.provider", exc.last_provider)
+                span.set_attribute("gateway.attempts", exc.attempts)
+                span.set_attribute("gateway.fallback", exc.fallback_used)
+                span.set_attribute("gateway.circuit_skips", len(exc.skipped_circuits))
+                span.set_attribute("gateway.status_code", exc.status_code)
+                span.set_status(StatusCode.ERROR)
+                log_event(
+                    "routing_completed",
+                    request_id=request_id,
+                    provider=exc.last_provider,
+                    attempts=exc.attempts,
+                    fallback=exc.fallback_used,
+                    circuit_skips=len(exc.skipped_circuits),
+                    status_code=exc.status_code,
+                    duration_ms=exc.latency_ms,
+                )
+                raise
+            span.set_attribute("gateway.provider", result.provider)
+            span.set_attribute("gateway.attempts", result.attempts)
+            span.set_attribute("gateway.fallback", result.fallback_used)
+            span.set_attribute("gateway.circuit_skips", len(result.skipped_circuits))
+            span.set_attribute("gateway.status_code", 200)
+            log_event(
+                "routing_completed",
+                request_id=request_id,
+                provider=result.provider,
+                attempts=result.attempts,
+                fallback=result.fallback_used,
+                circuit_skips=len(result.skipped_circuits),
+                status_code=200,
+                duration_ms=result.latency_ms,
+            )
+            return result
+
+    async def _complete_with_deadline(
         self,
         *,
         plan: RoutingPlan,
@@ -198,10 +250,21 @@ class GatewayRouter:
                 attempt_num = retry_idx + 1
                 progress.last_attempt_num = attempt_num
                 try:
-                    result = await provider.complete(
-                        request=payload,
-                        request_id=request_id,
-                    )
+                    with operation_span(
+                        "gateway.provider.attempt",
+                        {"gateway.provider": candidate, "gateway.attempt": attempt_num},
+                    ) as attempt_span:
+                        try:
+                            result = await provider.complete(
+                                request=payload,
+                                request_id=request_id,
+                            )
+                        except ProviderError as exc:
+                            attempt_span.set_attribute(
+                                "gateway.upstream.status_code", exc.status_code
+                            )
+                            raise
+                        attempt_span.set_attribute("gateway.attempt.outcome", "success")
                     await self.circuit_breaker.record_success(lease)
                     records.append(
                         AttemptRecord(

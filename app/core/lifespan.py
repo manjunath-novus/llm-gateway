@@ -11,6 +11,7 @@ from app.db.session import engine
 from app.providers.configured import register_configured_providers
 from app.providers.mock import MockProvider
 from app.providers.registry import ProviderRegistry
+from app.telemetry.tracing import tracing_lifespan
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         keepalive_expiry=settings.http_keepalive_expiry_seconds,
     )
 
-    async with httpx.AsyncClient(
-        timeout=timeout,
-        limits=limits,
-        follow_redirects=False,
-    ) as client:
+    async with (
+        httpx.AsyncClient(
+            timeout=timeout,
+            limits=limits,
+            follow_redirects=False,
+        ) as client,
+        tracing_lifespan(app, settings),
+    ):
         registry = ProviderRegistry()
         _register_local_mock(
             registry,

@@ -1,6 +1,5 @@
 import logging
 from typing import Annotated
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from redis.asyncio import Redis
@@ -18,6 +17,7 @@ from app.services.gateway_router import AllProvidersFailedError, GatewayRouter
 from app.services.rate_limiter import SlidingWindowRateLimiter
 from app.services.routing_policy import build_routing_plan
 from app.services.usage_service import calculate_cost_microdollars, record_usage_log
+from app.telemetry.tracing import new_request_id
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ async def create_chat_completion(
         Header(alias="X-Provider-Override"),
     ] = None,
 ) -> ChatResponse:
-    request_id = f"req_{uuid4().hex}"
+    request_id = getattr(request.state, "request_id", None) or new_request_id()
     tenant = guard.auth.tenant
     api_key = guard.auth.api_key
 
