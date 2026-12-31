@@ -158,6 +158,41 @@ If no eligible provider remains, the gateway returns HTTP 503 with zero
 upstream attempts. A real provider outage follows the retry and fallback policy
 but can never become a successful mock echo outside local environments.
 
+## Prometheus metrics
+
+Metrics are opt-in (`METRICS_ENABLED=false` by default). For the local
+demo set `METRICS_ENABLED=true` in your existing `.env`, restart the API
+and open [http://127.0.0.1:8000/metrics](http://127.0.0.1:8000/metrics).
+Send a few authenticated chat requests first. The endpoint uses standard
+Prometheus exposition format and is not included in OpenAPI.
+
+| Metric | Meaning |
+|---|---|
+| `llm_gateway_http_requests_total` | HTTP requests by method, route template and status |
+| `llm_gateway_http_request_duration_seconds` | HTTP request latency histogram |
+| `llm_gateway_http_requests_in_flight` | Current HTTP requests |
+| `llm_gateway_routing_results_total` | Completed routing results by final provider, status and fallback use |
+| `llm_gateway_routing_duration_seconds` | Routing latency histogram, including backoff |
+| `llm_gateway_provider_attempts_total` | Recorded attempts by provider and outcome |
+| `llm_gateway_provider_retries_total` | Recorded retries |
+| `llm_gateway_circuit_skips_total` | Dispatches denied by circuit admission |
+| `llm_gateway_reported_tokens_total` | Prompt/completion tokens reported by successful routing results |
+
+Example PromQL: request throughput
+`sum(rate(llm_gateway_http_requests_total[5m]))`; HTTP p95 latency
+`histogram_quantile(0.95, sum by (le) (rate(llm_gateway_http_request_duration_seconds_bucket[5m])))`.
+
+HTTP metrics include authentication and rate-limit errors; the scrape itself is
+excluded. Routing metrics count completed routing results, including handled
+failures/deadlines, not interrupted routes with no result. They are not a billing
+ledger. Labels never include prompts, keys, tenant/request IDs or raw URL paths.
+Unknown providers and methods are mapped to fixed labels.
+
+Each process exposes its own registry; scrape each worker separately or use
+one worker per replica. There is no cross-process aggregation in this project.
+The endpoint is unauthenticated when enabled: restrict access using a private
+monitoring network or authenticated ingress, and leave it disabled otherwise.
+
 ## Performance benchmark
 
 Run an isolated, credential-free benchmark of the chat route with a mock provider,

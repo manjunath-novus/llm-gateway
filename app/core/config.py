@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     # Local development
     allow_provider_override: bool = True
 
+    # Opt-in monitoring endpoint (serve only on trusted networks)
+    metrics_enabled: bool = False
+
     # Phase 2: PostgreSQL & Redis
     database_url: str = "postgresql+asyncpg://gateway:gateway_dev_password@localhost:5432/llm_gateway"
     redis_url: str = "redis://localhost:6379/0"

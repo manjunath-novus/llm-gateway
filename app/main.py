@@ -13,6 +13,7 @@ from app.api.models import router as models_router
 from app.core.config import get_settings
 from app.core.lifespan import lifespan
 from app.db.session import engine
+from app.telemetry.metrics import install_metrics
 
 logging.basicConfig(
     level=logging.INFO,
@@ -94,3 +95,5 @@ async def health_ready(
 
 app.include_router(chat_router)
 app.include_router(models_router)
+
+install_metrics(app, enabled=settings.metrics_enabled)

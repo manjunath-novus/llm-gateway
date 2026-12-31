@@ -106,6 +106,7 @@ async def create_chat_completion(
         routing_timeout_seconds=settings.routing_timeout_seconds,
     )
 
+    metrics = getattr(request.app.state, "gateway_metrics", None)
     try:
         route_result = await gateway_router.complete_with_resilience(
             plan=plan,
@@ -113,6 +114,8 @@ async def create_chat_completion(
             request_id=request_id,
         )
     except AllProvidersFailedError as exc:
+        if metrics is not None:
+            metrics.observe_routing(exc)
         error_headers = {
             **base_headers,
             "X-Gateway-Provider": exc.last_provider,
@@ -139,6 +142,8 @@ async def create_chat_completion(
             headers=error_headers,
         ) from exc
 
+    if metrics is not None:
+        metrics.observe_routing(route_result)
     result = route_result.response
     prompt_tokens = result.usage.prompt_tokens
     completion_tokens = result.usage.completion_tokens
