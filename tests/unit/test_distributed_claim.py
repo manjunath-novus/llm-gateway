@@ -38,7 +38,10 @@ async def test_concurrent_ownership_and_expired_worker_fencing():
         states = [state for state, _ in results]
         assert states.count("owner") == 1 and states.count("in_progress") == 39
         old = owners[states.index("owner")]
-        await clients[0].expire(name, 0)
+        # fakeredis uses a strict past-time check, even for same-tick reads.
+        assert 0 < await clients[0].pttl(name) <= 30_000
+        assert await clients[0].expireat(name, 1)
+        assert not await clients[1].exists(name)
         assert (await claim(clients[1], name, replacement, 30))[0] == "owner"
         assert not await finish(clients[0], name, old, 60)
         assert not await finish(clients[0], name, old, 60, release=True)

@@ -72,7 +72,9 @@ async def test_one_dispatch_and_one_charge_while_concurrent_and_after_success(
     raw = key + await redis.get(key)
     assert "private-key" not in raw and "secret message" not in raw
     assert 0 < await redis.ttl(key) <= app.state.settings.dedup_window_seconds
-    await redis.expire(key, 0)
+    # Use a timestamp strictly in the past, even on coarse clocks.
+    assert await redis.expireat(key, 1)
+    assert not await redis.exists(key)
     assert (await client.post(URL, headers=headers, json=BODY)).status_code == 200
     assert provider.calls == 2
 
