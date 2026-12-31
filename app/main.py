@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+import app.telemetry.tracing as request_observability
 from app.api.chat import router as chat_router
 from app.api.models import router as models_router
 from app.core.config import get_settings
@@ -34,6 +35,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+request_observability.install_observability(app)
 
 
 @app.get(

@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ProviderName = Literal[
@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     app_name: str = "LLM Gateway"
     environment: str = "development"
     default_provider: ProviderName = "mock"
+
+    # OpenTelemetry tracing: no exporter runs unless explicitly enabled.
+    tracing_enabled: bool = False
+    tracing_exporter: Literal["console", "otlp"] = "console"
+    tracing_sample_ratio: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
+    tracing_otlp_endpoint: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:4318/v1/traces")
 
     # Mock provider
     mock_latency_ms: int = Field(default=100, ge=0)
