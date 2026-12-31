@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     tracing_sample_ratio: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
     tracing_otlp_endpoint: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:4318/v1/traces")
 
+    dedup_window_seconds: int = Field(default=120, ge=1, le=3600)
+
     # Mock provider
     mock_latency_ms: int = Field(default=100, ge=0)
     mock_fail_rate: float = Field(default=0.0, ge=0.0, le=1.0)

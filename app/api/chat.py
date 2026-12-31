@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import GuardContext, enforce_tenant_guards, get_redis_dep
+from app.api.deps import GuardContext, get_redis_dep
 from app.api.models import resolve_default_provider
 from app.core.config import Settings
 from app.db.session import get_db_session
@@ -13,6 +13,7 @@ from app.providers.registry import ProviderRegistry
 from app.schemas.chat import ChatRequest, ChatResponse
 from app.services.budget_service import BudgetService
 from app.services.circuit_breaker import ProviderCircuitBreaker
+from app.services.deduplication import guard_operation
 from app.services.gateway_router import AllProvidersFailedError, GatewayRouter
 from app.services.rate_limiter import SlidingWindowRateLimiter
 from app.services.routing_policy import build_routing_plan
@@ -35,7 +36,7 @@ async def create_chat_completion(
     payload: ChatRequest,
     request: Request,
     response: Response,
-    guard: GuardContext = Depends(enforce_tenant_guards),
+    guard: GuardContext = Depends(guard_operation, scope="function"),
     session: AsyncSession = Depends(get_db_session),
     redis: Redis = Depends(get_redis_dep),
     provider_override: Annotated[
