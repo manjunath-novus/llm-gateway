@@ -283,6 +283,38 @@ flushing. Configure the collector and secure its transport/access separately.
 No collector is required for normal gateway operation, and there is no
 collector or dashboard deployment in this change.
 
+## Duplicate chat operations
+
+To protect a single logical operation against duplicate submissions, send a
+fresh opaque `X-Gateway-Dedup-Key` (1–128 ASCII letters, digits or `._:-`).
+Reuse it only for that operation. The example below assumes the local demo
+variables and an authenticated client.
+
+```powershell
+$headers["X-Gateway-Dedup-Key"] = [guid]::NewGuid().ToString()
+Invoke-RestMethod "$base/v1/chat/completions" -Method Post -Headers $headers -ContentType "application/json" -Body $body
+# Repeating this POST with the same key during the window returns HTTP 409.
+$headers.Remove("X-Gateway-Dedup-Key")
+```
+
+Redis atomically reserves the key per environment, tenant and API key ID.
+The stored value contains a request fingerprint and owner token or completion
+marker. It contains no raw operation key, prompt or response. A duplicate
+gets HTTP 409 with `X-Gateway-Dedup` set to `in_progress`, `completed` or
+`mismatch` (different payload or override). This API suppresses duplicates
+without replaying a response. Requests without this header work as before.
+
+Authentication, budget and traffic checks run first. A rejected duplicate
+keeps its RPM charge and releases the estimated tokens when Redis is reachable.
+An unavailable claim returns 503. Successful operations suppress repeats for
+`DEDUP_WINDOW_SECONDS` (default 120, range 1–3600). Pre-dispatch HTTP
+rejections release the key. After a dispatched failure, cancellation or crash,
+the key can stay reserved for the rest of the initial lease (routing deadline
+rounded up plus 30 seconds). An in-progress Retry-After describes this lease,
+not a guarantee that retrying is safe. Check the original outcome before
+resubmitting. Redis eviction, loss, lease expiry or a failed completion write
+can permit duplicates. There is no exactly-once guarantee across systems.
+
 ## Provider configuration
 
 On startup, the gateway registers cloud adapters only when their API key, base
