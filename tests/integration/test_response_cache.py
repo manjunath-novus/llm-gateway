@@ -96,7 +96,9 @@ async def test_corrupt_entry_and_expiration_trigger_new_dispatch(demo):
     assert (await client.post(URL, json=BODY, headers=headers)).headers[
         "x-gateway-cache"
     ] == "MISS"
-    await redis.expire(key, 0)
+    # Use a timestamp strictly in the past, even on coarse clocks.
+    assert await redis.expireat(key, 1)
+    assert not await redis.exists(key)
     assert (await client.post(URL, json=BODY, headers=headers)).headers[
         "x-gateway-cache"
     ] == "MISS"
