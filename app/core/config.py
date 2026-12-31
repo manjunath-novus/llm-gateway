@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     http_max_keepalive_connections: int = Field(default=20, ge=0)
     http_keepalive_expiry_seconds: float = Field(default=30.0, gt=0)
 
+    # Exact response reuse requires server and caller opt-in.
+    response_cache_enabled: bool = False
+    response_cache_ttl_seconds: int = Field(default=60, ge=1, le=3600)
+    response_cache_namespace: str = Field(default="default", min_length=1, max_length=64)
+
     # Local development
     allow_provider_override: bool = True
 

@@ -193,6 +193,38 @@ one worker per replica. There is no cross-process aggregation in this project.
 The endpoint is unauthenticated when enabled: restrict access using a private
 monitoring network or authenticated ingress, and leave it disabled otherwise.
 
+## Exact response cache
+
+The cache defaults to off. For a local demo set `RESPONSE_CACHE_ENABLED=true`
+and restart the gateway. In the second PowerShell terminal from the demo, run
+
+```powershell
+$headers["X-Gateway-Cache"] = "use"
+$cacheBody = @{model="gateway-fast"; temperature=0; messages=@(@{role="user";content="Hello gateway"})} | ConvertTo-Json -Depth 5
+1..2 | ForEach-Object {
+    $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/v1/chat/completions" -Headers $headers -ContentType "application/json" -Body $cacheBody
+    $r.Headers["X-Gateway-Cache"]
+}
+```
+
+A fresh primary success gives `MISS` then `HIT`. The TTL defaults to 60 seconds
+(1–3600). Calls without the explicit header, nonzero temperatures, empty plans,
+and requests with Cache-Control no-cache or no-store use `BYPASS`. Failures,
+fallback replies and entries over 256 KiB are never written. A cache I/O failure
+allows ordinary routing. Existing mandatory Redis guards still apply.
+
+The key binds tenant, API key ID, request fields, environment, provider plan,
+override mode, primary endpoint/model and namespace. Change
+`RESPONSE_CACHE_NAMESPACE` on provider account, policy or model revision
+changes. Use a private Redis with suitable retention controls and a secret
+`API_KEY_PEPPER`. Redis values contain generated text, which may echo prompts.
+Temperature zero can still produce different results without caching.
+
+Guards run before lookup. Hits retain the RPM charge, clear the token reservation,
+log zero new tokens and spend, and return a fresh request ID with zero attempts.
+HTTP metrics include hits. No upstream routing event is emitted on a hit.
+Concurrent misses can both run, so this feature alone gives no duplicate guarantee.
+
 ## Performance benchmark
 
 Run an isolated, credential-free benchmark of the chat route with a mock provider,

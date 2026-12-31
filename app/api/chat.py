@@ -1,4 +1,5 @@
 import logging
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import GuardContext, enforce_tenant_guards, get_redis_dep
 from app.api.models import resolve_default_provider
+from app.cache import responses
 from app.core.config import Settings
 from app.db.session import get_db_session
 from app.providers.registry import ProviderRegistry
@@ -99,6 +101,54 @@ async def create_chat_completion(
         provider_override=effective_override,
     )
 
+    cache_key = None
+    base_headers["X-Gateway-Cache"] = "BYPASS"
+    base_headers["Cache-Control"] = "private, no-store"
+    if (
+        settings.response_cache_enabled
+        and request.headers.getlist("X-Gateway-Cache") == ["use"]
+        and payload.temperature == 0
+        and plan.candidates
+        and not any(
+            directive.strip().lower() in {"no-cache", "no-store"}
+            for value in request.headers.getlist("Cache-Control")
+            for directive in value.split(",")
+        )
+    ):
+        started = time.perf_counter()
+        cache_key = responses.cache_key(settings, tenant.id, api_key.id, payload, plan)
+        cached = await responses.lookup(redis, cache_key)
+        if cached is not None:
+            await SlidingWindowRateLimiter(
+                redis=redis, window_seconds=60
+            ).reconcile_tokens(
+                tenant_id=str(tenant.id),
+                member_id=guard.rate_limit.member_id,
+                actual_tokens=0,
+            )
+            await record_usage_log(
+                session,
+                request_id=request_id,
+                tenant_id=tenant.id,
+                api_key_id=api_key.id,
+                provider=plan.primary_provider,
+                model=payload.model,
+                status_code=200,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            )
+            response.headers.update(
+                {
+                    **base_headers,
+                    "X-Gateway-Cache": "HIT",
+                    "X-Gateway-Provider": plan.primary_provider,
+                    "X-Gateway-Attempts": "0",
+                    "X-Gateway-Fallback": "false",
+                    "X-Gateway-Fallback-Chain": "",
+                }
+            )
+            return cached.response(request_id, payload.model)
+        base_headers["X-Gateway-Cache"] = "MISS"
+
     circuit_breaker = ProviderCircuitBreaker(redis=redis)
     gateway_router = GatewayRouter(
         registry=registry,
@@ -183,6 +233,15 @@ async def create_chat_completion(
         total_tokens=total_tokens,
         cost_microdollars=cost_microdollars,
     )
+
+    if (
+        cache_key
+        and not route_result.fallback_used
+        and route_result.provider == plan.primary_provider
+    ):
+        await responses.store(
+            redis, cache_key, result, settings.response_cache_ttl_seconds
+        )
 
     response.headers.update(
         {
