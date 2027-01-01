@@ -32,6 +32,8 @@ flowchart TD
 
 ## Run the local demo
 
+Prefer a containerized API? See [the Docker deployment guide](docs/containers.md).
+
 Use Python 3.12, uv, Git and Docker with Compose v2. These commands use PowerShell. The API runs on the host. Docker runs PostgreSQL and Redis. The mock does not require a paid model account.
 
 ### 1. Prepare a fresh checkout
