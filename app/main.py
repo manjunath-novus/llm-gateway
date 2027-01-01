@@ -28,6 +28,7 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
+    openapi_url="/openapi.json" if settings.is_local_environment else None,
     description=(
         "Multi-provider LLM API gateway with unified "
         "chat completions and provider abstraction."

@@ -11,7 +11,13 @@ from app.core.lifespan import lifespan
     ("environment", "mock_registered"), [("production", False), ("test", True)]
 )
 async def test_startup_mock_registration(environment, mock_registered, monkeypatch):
-    settings = Settings(_env_file=None, environment=environment)
+    settings = Settings(
+        _env_file=None,
+        environment=environment,
+        ollama_enabled=True,
+        ollama_base_url="http://localhost:11434",
+        ollama_model="test",
+    )
     monkeypatch.setattr("app.core.lifespan.get_settings", lambda: settings)
     monkeypatch.setattr("app.core.lifespan.get_redis", AsyncMock())
     monkeypatch.setattr("app.core.lifespan.close_redis", AsyncMock())
