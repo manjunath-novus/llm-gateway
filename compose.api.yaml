@@ -1,0 +1,25 @@
+# Local demo overlay. No host .env or external provider keys are forwarded.
+services:
+  api:
+    build: .
+    environment:
+      ENVIRONMENT: development
+      DEFAULT_PROVIDER: mock
+      OLLAMA_ENABLED: "false"
+      ALLOW_PROVIDER_OVERRIDE: "true"
+      DATABASE_URL: postgresql+asyncpg://gateway:gateway_dev_password@postgres:5432/llm_gateway
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8030:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true

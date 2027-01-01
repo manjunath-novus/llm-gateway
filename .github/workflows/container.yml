@@ -1,0 +1,20 @@
+name: Container smoke
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/check_container.sh
+      - if: always()
+        run: docker compose -f docker-compose.yml -f compose.api.yaml down --volumes

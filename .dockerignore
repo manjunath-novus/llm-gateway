@@ -1,0 +1,12 @@
+**
+!pyproject.toml
+!uv.lock
+!app/
+!app/**/*.py
+!alembic/
+!alembic/**/*.py
+!alembic/script.py.mako
+!alembic.ini
+**/__pycache__/
+**/.env*
+**/*.pyc
