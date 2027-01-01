@@ -10,6 +10,10 @@ from app.models.tenant import Tenant
 
 
 async def main() -> None:
+    if not settings.is_local_environment:
+        raise RuntimeError(
+            "Development key creation is disabled outside local environments"
+        )
     async with AsyncSessionLocal() as session:
         result = await session.execute(
             select(Tenant).where(Tenant.name == "default-dev-tenant")

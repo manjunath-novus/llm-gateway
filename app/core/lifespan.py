@@ -26,7 +26,6 @@ def _register_local_mock(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    redis = await get_redis()
 
     timeout = httpx.Timeout(
         timeout=settings.request_timeout_seconds,
@@ -58,6 +57,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         register_configured_providers(registry, client, settings)
 
+        if not settings.is_local_environment and not registry.list_providers():
+            raise RuntimeError(
+                "Configure at least one real model provider before startup"
+            )
+        redis = await get_redis()
         app.state.settings = settings
         app.state.redis = redis
         app.state.http_client = client

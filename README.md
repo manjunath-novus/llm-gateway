@@ -329,6 +329,13 @@ Registration checks configuration presence, not credential validity or upstream
 reachability. The readiness response lists registered adapters. Provider errors
 and circuit breakers still handle failures at request time.
 
+## Production configuration
+
+Read the [deployment settings checklist](docs/production-settings.md) before
+switching environments. Non-local startup rejects development credentials,
+unsafe provider endpoints and an empty provider registry. The development
+seed script and public OpenAPI documentation are restricted to local modes.
+
 ## Distributed circuit recovery
 
 Admission and outcome updates run atomically in Redis Lua, using Redis server
