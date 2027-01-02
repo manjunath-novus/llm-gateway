@@ -6,6 +6,8 @@ An asynchronous FastAPI gateway that gives clients one chat endpoint across Open
 
 [Run the local demo](#run-the-local-demo) · [Trace a request](#trace-a-request) · [Test failover](#test-failover)
 
+[Architecture](docs/architecture.md) · [Benchmark results](docs/benchmarks/README.md) · [Release checklist](docs/release.md) · [Container demo](docs/containers.md)
+
 ## Trace a request
 
 What happens when a provider returns HTTP 429? The gateway can retry that provider, move to another registered candidate and temporarily skip providers that keep failing. The client keeps the same request format.
@@ -16,7 +18,11 @@ flowchart TD
     API --> Guard["Authenticate and check tenant limits"]
     Guard --> PG[("PostgreSQL")]
     Guard --> Redis[("Redis")]
-    Guard --> Router["Select candidates and check circuits"]
+    Guard --> Claim["Check optional operation key"]
+    Claim --> Cache{"Eligible cache hit?"}
+    Cache -->|Yes| Hit["Reconcile zero tokens and log usage"]
+    Hit --> PG
+    Cache -->|No| Router["Select candidates and check circuits"]
     Router --> Redis
     Router --> Adapter["Provider adapter"]
     Adapter --> Result["Record usage and return routing headers"]
