@@ -1,0 +1,177 @@
+{
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.16",
+    "visible_logical_cpus": 9,
+    "database": "temporary SQLite file (WAL)",
+    "redis": "fakeredis",
+    "transport": "in-process HTTPX ASGITransport",
+    "provider": "mock",
+    "mock_latency_ms": 20,
+    "warmup_requests_per_trial": 10
+  },
+  "results": [
+    {
+      "trial": 1,
+      "expected_cache_state": "HIT",
+      "concurrency": 1,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.858,
+      "successful_requests_per_second": 69.94,
+      "p50_ms": 13.502,
+      "p95_ms": 19.334,
+      "p99_ms": 23.506,
+      "correct": true
+    },
+    {
+      "trial": 2,
+      "expected_cache_state": "HIT",
+      "concurrency": 1,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.832,
+      "successful_requests_per_second": 72.11,
+      "p50_ms": 12.642,
+      "p95_ms": 19.405,
+      "p99_ms": 24.712,
+      "correct": true
+    },
+    {
+      "trial": 3,
+      "expected_cache_state": "HIT",
+      "concurrency": 1,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.977,
+      "successful_requests_per_second": 61.44,
+      "p50_ms": 13.847,
+      "p95_ms": 21.513,
+      "p99_ms": 99.305,
+      "correct": true
+    },
+    {
+      "trial": 1,
+      "expected_cache_state": "HIT",
+      "concurrency": 5,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.929,
+      "successful_requests_per_second": 64.59,
+      "p50_ms": 45.632,
+      "p95_ms": 143.461,
+      "p99_ms": 851.963,
+      "correct": true
+    },
+    {
+      "trial": 2,
+      "expected_cache_state": "HIT",
+      "concurrency": 5,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.77,
+      "successful_requests_per_second": 77.93,
+      "p50_ms": 44.611,
+      "p95_ms": 121.156,
+      "p99_ms": 273.017,
+      "correct": true
+    },
+    {
+      "trial": 3,
+      "expected_cache_state": "HIT",
+      "concurrency": 5,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.877,
+      "successful_requests_per_second": 68.38,
+      "p50_ms": 48.437,
+      "p95_ms": 158.834,
+      "p99_ms": 580.468,
+      "correct": true
+    },
+    {
+      "trial": 1,
+      "expected_cache_state": "HIT",
+      "concurrency": 10,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 0.967,
+      "successful_requests_per_second": 62.04,
+      "p50_ms": 95.156,
+      "p95_ms": 462.508,
+      "p99_ms": 853.899,
+      "correct": true
+    },
+    {
+      "trial": 2,
+      "expected_cache_state": "HIT",
+      "concurrency": 10,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 1.029,
+      "successful_requests_per_second": 58.32,
+      "p50_ms": 80.607,
+      "p95_ms": 563.344,
+      "p99_ms": 1018.555,
+      "correct": true
+    },
+    {
+      "trial": 3,
+      "expected_cache_state": "HIT",
+      "concurrency": 10,
+      "requests": 60,
+      "success": 60,
+      "errors": 0,
+      "status_counts": {
+        "200": 60
+      },
+      "logged_successes": 60,
+      "elapsed_seconds": 1.138,
+      "successful_requests_per_second": 52.72,
+      "p50_ms": 71.34,
+      "p95_ms": 918.556,
+      "p99_ms": 1134.72,
+      "correct": true
+    }
+  ]
+}

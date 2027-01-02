@@ -16,3 +16,12 @@ async def test_benchmark_records_successful_requests() -> None:
     assert result["success"] == result["logged_successes"] == 4
     assert result["errors"] == 0
     assert result["p95_ms"] is not None
+
+
+@pytest.mark.parametrize("cache", [True, False])
+async def test_benchmark_controls_cache_mode(cache, monkeypatch):
+    monkeypatch.setenv("RESPONSE_CACHE_ENABLED", str(not cache))
+    result = await benchmark(6, 3, 0, cache=cache)
+    assert result["expected_cache_state"] == ("HIT" if cache else "BYPASS")
+    assert result["correct"]
+    assert result["success"] == result["logged_successes"] == 6

@@ -36,7 +36,7 @@ def percentile(values: list[float], fraction: float) -> float | None:
     return round(sorted(values)[math.ceil(len(values) * fraction) - 1], 3)
 
 
-async def benchmark(requests: int, concurrency: int, latency_ms: int) -> dict:
+async def benchmark(requests: int, concurrency: int, latency_ms: int, *, cache: bool = False) -> dict:
     with TemporaryDirectory(prefix="gateway-benchmark-") as directory:
         url = URL.create("sqlite+aiosqlite", database=str(Path(directory) / "bench.db"))
         engine = create_async_engine(url, connect_args={"timeout": 30})
@@ -44,6 +44,8 @@ async def benchmark(requests: int, concurrency: int, latency_ms: int) -> dict:
         settings = Settings(
             _env_file=None,
             environment="test",
+            response_cache_enabled=cache,
+            response_cache_ttl_seconds=3600,
             default_provider="mock",
             allow_provider_override=True,
             api_key_pepper=secrets.token_hex(32),
@@ -104,14 +106,22 @@ async def benchmark(requests: int, concurrency: int, latency_ms: int) -> dict:
                     "messages": [{"role": "user", "content": "Benchmark request"}],
                     "max_tokens": 32,
                 }
+                if cache:
+                    headers["X-Gateway-Cache"] = "use"
+                payload["temperature"] = 0
+                expected = "HIT" if cache else "BYPASS"
                 transport = ASGITransport(app=app, raise_app_exceptions=False)
                 async with AsyncClient(transport=transport, base_url="http://bench") as client:
-                    for _ in range(warmup):
+                    for index in range(warmup):
                         response = await client.post(
                             "/v1/chat/completions", json=payload, headers=headers
                         )
                         if response.status_code != 200:
                             raise RuntimeError(f"Warm-up failed: HTTP {response.status_code}")
+
+                        state = "MISS" if cache and index == 0 else expected
+                        if response.headers.get("X-Gateway-Cache") != state:
+                            raise RuntimeError(f"Warm-up expected cache state {state}")
 
                     sem = asyncio.Semaphore(concurrency)
 
@@ -125,6 +135,8 @@ async def benchmark(requests: int, concurrency: int, latency_ms: int) -> dict:
                             valid = (
                                 response.status_code == 200
                                 and response.headers.get("X-Gateway-Provider") == "mock"
+                                and response.headers.get("X-Gateway-Cache") == expected
+                                and response.headers.get("X-Gateway-Attempts") == ("0" if cache else "1")
                             )
                             return response.status_code, elapsed, valid
 
@@ -144,6 +156,7 @@ async def benchmark(requests: int, concurrency: int, latency_ms: int) -> dict:
             latencies = [elapsed for _, elapsed, valid in outcomes if valid]
             statuses = Counter(status for status, _, _ in outcomes)
             return {
+                "expected_cache_state": expected,
                 "concurrency": concurrency,
                 "requests": requests,
                 "success": len(latencies),
@@ -167,6 +180,7 @@ async def main() -> int:
     parser.add_argument("--concurrency", type=int, nargs="+", default=[1, 5, 10])
     parser.add_argument("--mock-latency-ms", type=int, default=20)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--cache", action="store_true", help="Measure repeated warm cache hits")
     args = parser.parse_args()
     if (
         args.requests < 1
@@ -180,7 +194,7 @@ async def main() -> int:
     for concurrency in args.concurrency:
         for trial in range(1, args.repeats + 1):
             results.append(
-                {"trial": trial, **await benchmark(args.requests, concurrency, args.mock_latency_ms)}
+                {"trial": trial, **await benchmark(args.requests, concurrency, args.mock_latency_ms, cache=args.cache)}
             )
 
     print(json.dumps({

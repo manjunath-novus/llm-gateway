@@ -1,5 +1,9 @@
 # Local gateway benchmark
 
+[January 2027 cache comparison](cache-comparison.md) · [December 2026 baseline](#december-2026-baseline)
+
+## December 2026 baseline
+
 Measured on 18 December 2026 against source revision `de48afa` plus the benchmark harness. This is a controlled in-process experiment with temporary local storage and a synthetic provider. It is useful for validating the request path and observing how increasing concurrency affects latency.
 
 ## Reproduce
